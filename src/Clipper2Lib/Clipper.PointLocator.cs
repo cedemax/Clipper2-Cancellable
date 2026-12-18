@@ -26,6 +26,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -57,16 +58,17 @@ namespace Clipper2Lib
     private readonly int[] _bucketStart = Array.Empty<int>();
     private readonly EdgeRec[] _entries = Array.Empty<EdgeRec>();
 
-    public PointInPolygonLocator(Path64 polygon)
-      : this((ReadOnlySpan<Point64>) CollectionsMarshal.AsSpan(polygon))
+    public PointInPolygonLocator(Path64 polygon, CancellationToken cancel = default)
+      : this((ReadOnlySpan<Point64>) CollectionsMarshal.AsSpan(polygon), cancel)
     {
     }
 
-    internal PointInPolygonLocator(ReadOnlySpan<Point64> p)
+    internal PointInPolygonLocator(ReadOnlySpan<Point64> p, CancellationToken cancel = default)
     {
       _count = p.Length;
       if (_count < 3) return;
       int n = p.Length;
+      cancel.ThrowIfCancellationRequested();
 
       _minX = long.MaxValue; _maxX = long.MinValue;
       _minY = long.MaxValue; _maxY = long.MinValue;
@@ -101,6 +103,7 @@ namespace Clipper2Lib
       long height;
       for (; ; )
       {
+        cancel.ThrowIfCancellationRequested();
         height = (span + buckets - 1) / buckets;
         long total = 0;
         for (int i = 0; i < n; i++)
@@ -128,6 +131,7 @@ namespace Clipper2Lib
       Span<int> fill = fillScratch.Span;
       for (int i = 0; i < n; i++)
       {
+        cancel.ThrowIfCancellationRequested();
         int im1 = i == 0 ? n - 1 : i - 1;
         EdgeRec rec = new EdgeRec { prev = p[im1], curr = p[i], prevSideY = prevDiffY[im1] };
         long y1 = rec.prev.Y, y2 = rec.curr.Y;
@@ -162,7 +166,7 @@ namespace Clipper2Lib
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(Point64 pt) => Locate(pt) != PointInPolygonResult.IsOutside;
 
-    public PointInPolygonResult Locate(Point64 pt)
+    public PointInPolygonResult Locate(Point64 pt, CancellationToken cancel = default)
     {
       if (_count < 3 || _minY == _maxY ||
         pt.X < _minX || pt.X > _maxX || pt.Y < _minY || pt.Y > _maxY)
@@ -175,6 +179,7 @@ namespace Clipper2Lib
       int val = 0;
       foreach (ref readonly EdgeRec e in edges)
       {
+        cancel.ThrowIfCancellationRequested();
         Point64 prev = e.prev, curr = e.curr;
         if (curr.Y == py)
         {
@@ -206,7 +211,8 @@ namespace Clipper2Lib
     }
 
     /// <summary>Locates every point (results[i] belongs to points[i]).</summary>
-    public void Locate(ReadOnlySpan<Point64> points, Span<PointInPolygonResult> results)
+    public void Locate(ReadOnlySpan<Point64> points, Span<PointInPolygonResult> results,
+      CancellationToken cancel = default)
     {
       if (results.Length < points.Length)
         throw new ArgumentException("results is shorter than points", nameof(results));
@@ -226,15 +232,20 @@ namespace Clipper2Lib
         ref long coords = ref Unsafe.As<Point64, long>(ref MemoryMarshal.GetReference(points));
         for (; i + 2 <= n; i += 2)
         {
+          cancel.ThrowIfCancellationRequested();
           Vector256<long> v = Vector256.LoadUnsafe(ref coords, (nuint) (2 * i));
           uint outside = (Vector256.LessThan(v, vmin) | Vector256.GreaterThan(v, vmax))
             .ExtractMostSignificantBits();
-          results[i] = (outside & 3) != 0 ? PointInPolygonResult.IsOutside : Locate(points[i]);
-          results[i + 1] = (outside & 12) != 0 ? PointInPolygonResult.IsOutside : Locate(points[i + 1]);
+          results[i] = (outside & 3) != 0 ? PointInPolygonResult.IsOutside : Locate(points[i], cancel);
+          results[i + 1] = (outside & 12) != 0 ? PointInPolygonResult.IsOutside : Locate(points[i + 1], cancel);
         }
       }
 #endif
-      for (; i < n; i++) results[i] = Locate(points[i]);
+      for (; i < n; i++)
+      {
+        cancel.ThrowIfCancellationRequested();
+        results[i] = Locate(points[i], cancel);
+      }
     }
   }
 
@@ -249,19 +260,21 @@ namespace Clipper2Lib
     private readonly PointInPolygonLocator _locator;
     private readonly double _scale;
 
-    public PointInPolygonLocatorD(PathD polygon, int precision = 2)
+    public PointInPolygonLocatorD(PathD polygon, int precision = 2, CancellationToken cancel = default)
     {
       InternalClipper.CheckPrecision(precision);
       _scale = Math.Pow(10, precision);
       // nb: the locator copies what it needs, so the scaled polygon is pooled
       using BulkOps.Scratch<Point64> scratch = new BulkOps.Scratch<Point64>(polygon.Count, false);
-      _locator = new PointInPolygonLocator(Clipper.ScaleInto(polygon, _scale, scratch.Span));
+      _locator = new PointInPolygonLocator(Clipper.ScaleInto(polygon, _scale, scratch.Span), cancel);
     }
 
-    public PointInPolygonResult Locate(PointD pt) => _locator.Locate(new Point64(pt, _scale));
+    public PointInPolygonResult Locate(PointD pt, CancellationToken cancel = default) =>
+      _locator.Locate(new Point64(pt, _scale), cancel);
 
     /// <summary>True when the point is inside the polygon or on its boundary.</summary>
-    public bool Contains(PointD pt) => Locate(pt) != PointInPolygonResult.IsOutside;
+    public bool Contains(PointD pt, CancellationToken cancel = default) =>
+      Locate(pt, cancel) != PointInPolygonResult.IsOutside;
 
     /// <summary>The polygon's bounding box in the polygon's own units.</summary>
     public RectD Bounds
@@ -275,7 +288,8 @@ namespace Clipper2Lib
     }
 
     /// <summary>Locates every point (results[i] belongs to points[i]).</summary>
-    public void Locate(ReadOnlySpan<PointD> points, Span<PointInPolygonResult> results)
+    public void Locate(ReadOnlySpan<PointD> points, Span<PointInPolygonResult> results,
+      CancellationToken cancel = default)
     {
       if (results.Length < points.Length)
         throw new ArgumentException("results is shorter than points", nameof(results));
@@ -287,9 +301,10 @@ namespace Clipper2Lib
       {
         for (int start = 0; start < points.Length; start += chunk)
         {
+          cancel.ThrowIfCancellationRequested();
           int len = Math.Min(chunk, points.Length - start);
           for (int k = 0; k < len; k++) buffer[k] = new Point64(points[start + k], _scale);
-          _locator.Locate(new ReadOnlySpan<Point64>(buffer, 0, len), results.Slice(start, len));
+          _locator.Locate(new ReadOnlySpan<Point64>(buffer, 0, len), results.Slice(start, len), cancel);
         }
       }
       finally

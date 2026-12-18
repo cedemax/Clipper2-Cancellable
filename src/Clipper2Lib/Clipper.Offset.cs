@@ -12,6 +12,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -637,8 +638,9 @@ namespace Clipper2Lib
       EmitPathOut();
     }
 
-    private void DoGroupOffset(Group group)
+    private void DoGroupOffset(Group group, CancellationToken cancel)
     {
+      cancel.ThrowIfCancellationRequested();
       if (group.endType == EndType.Polygon)
       {
         // a straight path (2 points) can now also be 'polygon' offset
@@ -673,6 +675,7 @@ namespace Clipper2Lib
 
       foreach (Path64 pathIn in group.pathsIn)
       {
+        cancel.ThrowIfCancellationRequested();
         int pathLen = pathIn.Count;
         _pathOut.Clear();
 
@@ -773,10 +776,11 @@ namespace Clipper2Lib
         _solution!.Add(new Path64(_pathOut));
     }
 
-    private void ExecuteInternal(double delta)
+    private void ExecuteInternal(double delta, CancellationToken cancel)
     {
       _errorCode = 0;
       if (_groups.Count == 0) return;
+      cancel.ThrowIfCancellationRequested();
 
       // nb: a per thread engine, so its object pools survive from call to call
       Clipper64 c = Clipper64.RentShared();
@@ -799,7 +803,7 @@ namespace Clipper2Lib
           {
             // nb: each group is completely independent, so the groups are offset
             // on separate workers and merged in the original group order
-            Paths64[] parts = OffsetGroupsInParallel(delta);
+            Paths64[] parts = OffsetGroupsInParallel(delta, cancel);
             foreach (Paths64 part in parts) _solution!.AddRange(part);
           }
           else
@@ -814,7 +818,8 @@ namespace Clipper2Lib
             {
               foreach (Group group in _groups)
               {
-                DoGroupOffset(group);
+                cancel.ThrowIfCancellationRequested();
+                DoGroupOffset(group, cancel);
                 if (_errorCode == 0) continue; // all OK
                 _solution!.Clear();
                 c.Clear();
@@ -842,21 +847,21 @@ namespace Clipper2Lib
         if (_solutionTree != null)
         {
           if (pathsReversed)
-            c.Execute(ClipType.Union, FillRule.Negative, _solutionTree);
+            c.Execute(ClipType.Union, FillRule.Negative, _solutionTree, cancel);
           else
-            c.Execute(ClipType.Union, FillRule.Positive, _solutionTree);
+            c.Execute(ClipType.Union, FillRule.Positive, _solutionTree, cancel);
         }
         else if (_solutionD != null)
         {
           c.ExecuteD(ClipType.Union,
-            pathsReversed ? FillRule.Negative : FillRule.Positive, _solutionD, _invScale);
+            pathsReversed ? FillRule.Negative : FillRule.Positive, _solutionD, _invScale, cancel);
         }
         else
         {
           if (pathsReversed)
-            c.Execute(ClipType.Union, FillRule.Negative, _solution);
+            c.Execute(ClipType.Union, FillRule.Negative, _solution, cancel);
           else
-            c.Execute(ClipType.Union, FillRule.Positive, _solution);
+            c.Execute(ClipType.Union, FillRule.Positive, _solution, cancel);
         }
       }
       finally
@@ -871,11 +876,12 @@ namespace Clipper2Lib
     /// outputs are written at stable indices so the merged result is identical
     /// to the single threaded one.
     /// </summary>
-    private Paths64[] OffsetGroupsInParallel(double delta)
+    private Paths64[] OffsetGroupsInParallel(double delta, CancellationToken cancel)
     {
       int count = _groups.Count;
       Paths64[] parts = new Paths64[count];
-      System.Threading.Tasks.Parallel.For(0, count, i =>
+      System.Threading.Tasks.Parallel.For(0, count,
+        new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
       {
         Group g = _groups[i];
         ClipperOffset worker = new ClipperOffset(_miterLimit, _arcTolerance,
@@ -888,14 +894,14 @@ namespace Clipper2Lib
         for (int p = 0; p < g.pathsIn.Count; p++) input.Add(g.pathsIn[p]);
         worker.AddPaths(input, g.joinType, g.endType);
         Paths64 part = new Paths64();
-        worker.OffsetGroupsOnly(delta, part);
+        worker.OffsetGroupsOnly(delta, part, cancel);
         parts[i] = part;
       });
       return parts;
     }
 
     /// <summary>Runs the group offsets into the given solution (no final union).</summary>
-    private void OffsetGroupsOnly(double delta, Paths64 solution)
+    private void OffsetGroupsOnly(double delta, Paths64 solution, CancellationToken cancel)
     {
       _tempLim = (_miterLimit <= 1) ?
         2.0 :
@@ -905,28 +911,29 @@ namespace Clipper2Lib
       _solution = solution;
       foreach (Group group in _groups)
       {
-        DoGroupOffset(group);
+        cancel.ThrowIfCancellationRequested();
+        DoGroupOffset(group, cancel);
         if (_errorCode != 0) solution.Clear();
       }
       _solution = saved;
     }
 
-    public void Execute(double delta, Paths64 solution)
+    public void Execute(double delta, Paths64 solution, CancellationToken cancel = default)
     {
       solution.Clear();
       _solution = solution;
       _solutionTree = null;
       _solutionD = null;
-      ExecuteInternal(delta);
+      ExecuteInternal(delta, cancel);
     }
 
-    public void Execute(double delta, PolyTree64 solutionTree)
+    public void Execute(double delta, PolyTree64 solutionTree, CancellationToken cancel = default)
     {
       solutionTree.Clear();
       _solutionTree = solutionTree;
       _solutionD = null;
       _solution = new Paths64();
-      ExecuteInternal(delta);
+      ExecuteInternal(delta, cancel);
       _solution = null;
     }
 
@@ -934,7 +941,8 @@ namespace Clipper2Lib
     /// Execute(delta, Paths64) followed by ScalePathsD(solution, invScale), with
     /// the de-scaled paths built directly (no intermediate Paths64 result).
     /// </summary>
-    internal void ExecuteScaled(double delta, PathsD solution, double invScale)
+    internal void ExecuteScaled(double delta, PathsD solution, double invScale,
+      CancellationToken cancel = default)
     {
       solution.Clear();
       _solutionTree = null;
@@ -943,7 +951,7 @@ namespace Clipper2Lib
       _solution = new Paths64();
       try
       {
-        ExecuteInternal(delta);
+        ExecuteInternal(delta, cancel);
       }
       finally
       {
@@ -952,10 +960,11 @@ namespace Clipper2Lib
       }
     }
 
-    public void Execute(DeltaCallback64 deltaCallback, Paths64 solution)
+    public void Execute(DeltaCallback64 deltaCallback, Paths64 solution,
+      CancellationToken cancel = default)
     {
       DeltaCallback = deltaCallback;
-      Execute(1.0, solution);
+      Execute(1.0, solution, cancel);
     }
   }
 }

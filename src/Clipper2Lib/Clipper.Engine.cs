@@ -15,6 +15,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -343,15 +344,15 @@ namespace Clipper2Lib
     }
 
     internal static void AddPaths_(Paths64 paths, PathType polytype, bool isOpen,
-      VertexStore store, List<LocalMinima> locMinList)
+      VertexStore store, List<LocalMinima> locMinList, CancellationToken cancel = default)
     {
-      AddPaths_<Point64, Path64, IntegerVertex>(paths, polytype, isOpen, store, locMinList, default);
+      AddPaths_<Point64, Path64, IntegerVertex>(paths, polytype, isOpen, store, locMinList, default, cancel);
     }
 
     internal static void AddPaths_(PathsD paths, PathType polytype, bool isOpen,
-      VertexStore store, List<LocalMinima> locMinList, double scale)
+      VertexStore store, List<LocalMinima> locMinList, double scale, CancellationToken cancel = default)
     {
-      AddPaths_<PointD, PathD, ScaledVertex>(paths, polytype, isOpen, store, locMinList, new ScaledVertex(scale));
+      AddPaths_<PointD, PathD, ScaledVertex>(paths, polytype, isOpen, store, locMinList, new ScaledVertex(scale), cancel);
     }
 
     private interface IVertexConverter<TPoint>
@@ -380,7 +381,7 @@ namespace Clipper2Lib
 
     private static void AddPaths_<TPoint, TPath, TConverter>(List<TPath> paths,
       PathType polytype, bool isOpen, VertexStore store, List<LocalMinima> locMinList,
-      TConverter converter)
+      TConverter converter, CancellationToken cancel)
       where TPath : List<TPoint>
       where TConverter : struct, IVertexConverter<TPoint>
     {
@@ -395,6 +396,7 @@ namespace Clipper2Lib
 
       foreach (TPath path in paths)
       {
+        cancel.ThrowIfCancellationRequested();
         // for each path create a circular double linked list of vertices
         int v0 = -1, prevV = -1;
         int cnt = 0;
@@ -450,6 +452,7 @@ namespace Clipper2Lib
         currVertex = vs[v0].next;
         while (currVertex != v0)
         {
+          cancel.ThrowIfCancellationRequested();
           if (vs[currVertex].pt.Y > vs[prevVtx].pt.Y && goingUp)
           {
             vs[prevVtx].flags |= VertexFlags.LocalMax;
@@ -735,7 +738,7 @@ namespace Clipper2Lib
       _hasOpenPaths = false;
     }
 
-    private void Reset()
+    private void Reset(CancellationToken cancel = default)
     {
       _vtx = _vertices.items;
       if (!_minimaListSorted)
@@ -745,7 +748,10 @@ namespace Clipper2Lib
         _minimaListSorted = true;
       }
       for (int i = _minimaList.Count - 1; i >= 0; i--)
+      {
+        cancel.ThrowIfCancellationRequested();
         InsertScanline(Vx(_minimaList[i].vertex).pt.Y);
+      }
 
       _currentLocMin = 0;
       // every local minimum creates at most two actives, so the arena is sized
@@ -941,9 +947,9 @@ namespace Clipper2Lib
       _scanlineList.Push(y);
     }
 
-    private bool PopScanline(out long y)
+    private bool PopScanline(out long y, CancellationToken cancel = default)
     {
-      return _scanlineList.Pop(out y);
+      return _scanlineList.Pop(out y, cancel);
     }
 
     private bool PopLocalMinima(long y, out LocalMinima localMinima)
@@ -1278,12 +1284,13 @@ namespace Clipper2Lib
       ae.nextInAEL = e2;
     }
 
-    private void InsertLocalMinimaIntoAEL(long botY)
+    private void InsertLocalMinimaIntoAEL(long botY, CancellationToken cancel)
     {
       // Add any local minima (if any) at BotY ...
       // nb: horizontal local minima edges should contain locMin.vertex.prev
       while (PopLocalMinima(botY, out LocalMinima localMinima))
       {
+        cancel.ThrowIfCancellationRequested();
         int leftBound, rightBound;
         if ((Vx(localMinima.vertex).flags & VertexFlags.OpenStart) != VertexFlags.Empty)
         {
@@ -2740,30 +2747,32 @@ namespace Clipper2Lib
       return false;
     }
 
-    private bool ExecuteInternal(ClipType ct, FillRule fillRule, bool usePolytrees)
+    private bool ExecuteInternal(ClipType ct, FillRule fillRule, bool usePolytrees,
+      CancellationToken cancel)
     {
       _cliptype = ct;
       _fillrule = fillRule;
       _usingPolytree = usePolytrees;
-      Reset();
-      if (ct == ClipType.NoClip || !PopScanline(out long y)) return true;
+      Reset(cancel);
+      if (ct == ClipType.NoClip || !PopScanline(out long y, cancel)) return true;
 
       while (_succeeded)
       {
-        InsertLocalMinimaIntoAEL(y);
-        while (PopHorz(out int e)) DoHorizontal(e);
+        cancel.ThrowIfCancellationRequested();
+        InsertLocalMinimaIntoAEL(y, cancel);
+        while (PopHorz(out int e)) DoHorizontal(e, cancel);
         if (_horzSegList.Count > 0)
         {
-          ConvertHorzSegsToJoins();
+          ConvertHorzSegsToJoins(cancel);
           _horzSegList.Clear();
         }
         _botY = y; // bot_y_ == bottom of scanbeam
-        if (!PopScanline(out y)) break; // y new top of scanbeam
-        DoIntersections(y);
-        DoTopOfScanbeam(y);
-        while (PopHorz(out int e2)) DoHorizontal(e2);
+        if (!PopScanline(out y, cancel)) break; // y new top of scanbeam
+        DoIntersections(y, cancel);
+        DoTopOfScanbeam(y, cancel);
+        while (PopHorz(out int e2)) DoHorizontal(e2, cancel);
       }
-      if (_succeeded) ProcessHorzJoins();
+      if (_succeeded) ProcessHorzJoins(cancel);
       return _succeeded;
     }
 
@@ -2842,12 +2851,15 @@ namespace Clipper2Lib
       }
     }
 
-    private void ConvertHorzSegsToJoins()
+    private void ConvertHorzSegsToJoins(CancellationToken cancel)
     {
       int j = 0;
       Span<HorzSegment> segs = CollectionsMarshal.AsSpan(_horzSegList);
       for (int k = 0; k < segs.Length; k++)
+      {
+        cancel.ThrowIfCancellationRequested();
         if (UpdateHorzSegment(ref segs[k])) j++;
+      }
       if (j < 2) return;
 
       // nb: the C++ std::stable_sort places segments with a null right_op *first*
@@ -2859,6 +2871,7 @@ namespace Clipper2Lib
 
       for (int i1 = 0; i1 < hsEnd1; i1++)
       {
+        cancel.ThrowIfCancellationRequested();
         ref HorzSegment hs1 = ref segs[i1];
         for (int i2 = i1 + 1; i2 < hsEnd; i2++)
         {
@@ -2904,10 +2917,11 @@ namespace Clipper2Lib
       fromOr.splits!.Clear();
     }
 
-    private void ProcessHorzJoins()
+    private void ProcessHorzJoins(CancellationToken cancel)
     {
       foreach (HorzJoin j in _horzJoinList)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec? or1 = ClipperEngine.GetRealOutRec(Rec(O(j.op1).outrec));
         OutRec? or2 = ClipperEngine.GetRealOutRec(Rec(O(j.op2).outrec));
 
@@ -2972,11 +2986,11 @@ namespace Clipper2Lib
       }
     }
 
-    private void DoIntersections(long topY)
+    private void DoIntersections(long topY, CancellationToken cancel)
     {
-      if (BuildIntersectList(topY))
+      if (BuildIntersectList(topY, cancel))
       {
-        ProcessIntersectList();
+        ProcessIntersectList(cancel);
         _intersectNodes.Clear();
       }
     }
@@ -3017,7 +3031,7 @@ namespace Clipper2Lib
       _intersectNodes.Add(new IntersectNode(e1i, e2i, ip));
     }
 
-    private bool BuildIntersectList(long topY)
+    private bool BuildIntersectList(long topY, CancellationToken cancel)
     {
       if (_actives < 0 || A(_actives).nextInAEL < 0) return false;
 
@@ -3036,9 +3050,11 @@ namespace Clipper2Lib
 
       while (left >= 0 && A(left).jump >= 0)
       {
+        cancel.ThrowIfCancellationRequested();
         int prevBase = -1;
         while (left >= 0 && A(left).jump >= 0)
         {
+          cancel.ThrowIfCancellationRequested();
           currBase = left;
           right = A(left).jump;
           lEnd = right;
@@ -3078,7 +3094,7 @@ namespace Clipper2Lib
       return _intersectNodes.Count > 0;
     }
 
-    private void ProcessIntersectList()
+    private void ProcessIntersectList(CancellationToken cancel)
     {
       // We now have a list of intersections required so that edges will be
       // correctly positioned at the top of the scanbeam. However, it's important
@@ -3088,12 +3104,13 @@ namespace Clipper2Lib
       // First we do a quicksort so intersections proceed in a bottom up order ...
       // nb: the nodes hold no object references, so the sort moves plain data
       Span<IntersectNode> nodes = CollectionsMarshal.AsSpan(_intersectNodes);
-      IntroSort.Sort(nodes, new IntersectNodeLess());
+      IntroSort.Sort(nodes, new IntersectNodeLess(), cancel);
       // Now as we process these intersections, we must sometimes adjust the order
       // to ensure that intersecting edges are always adjacent ...
 
       for (int i = 0; i < nodes.Length; i++)
       {
+        cancel.ThrowIfCancellationRequested();
         if (!EdgesAdjacentInAEL(nodes[i]))
         {
           int ii = i + 1;
@@ -3171,7 +3188,7 @@ namespace Clipper2Lib
       }
     }
 
-    private void DoHorizontal(int horzIdx)
+    private void DoHorizontal(int horzIdx, CancellationToken cancel)
     /*******************************************************************************
         * Notes: Horizontal edges (HEs) at scanline intersections (ie at the top or    *
         * bottom of a scanbeam) are processed as if layered.The order in which HEs     *
@@ -3212,12 +3229,14 @@ namespace Clipper2Lib
 
       while (true) // loop through consec. horizontal edges
       {
+        cancel.ThrowIfCancellationRequested();
         int e;
         if (isLeftToRight) e = horz.nextInAEL;
         else e = horz.prevInAEL;
 
         while (e >= 0)
         {
+          cancel.ThrowIfCancellationRequested();
           if (A(e).vertexTop == vertexMax)
           {
             if (ClipperEngine.IsHotEdge(horz) && ClipperEngine.IsJoined(A(e)))
@@ -3336,12 +3355,13 @@ namespace Clipper2Lib
       UpdateEdgeIntoAEL(horzIdx); // end of an intermediate horiz.
     }
 
-    private void DoTopOfScanbeam(long y)
+    private void DoTopOfScanbeam(long y, CancellationToken cancel)
     {
       _sel = -1; // sel_ is reused to flag horizontals (see PushHorz below)
       int e = _actives;
       while (e >= 0)
       {
+        cancel.ThrowIfCancellationRequested();
         ref Active ae = ref A(e);
         // nb: 'e' will never be horizontal here
         if (ae.top.Y == y)
@@ -3349,7 +3369,7 @@ namespace Clipper2Lib
           ae.currX = ae.top.X;
           if (IsMaxima(ae))
           {
-            e = DoMaxima(e); // TOP OF BOUND (MAXIMA)
+            e = DoMaxima(e, cancel); // TOP OF BOUND (MAXIMA)
             continue;
           }
           else
@@ -3368,9 +3388,10 @@ namespace Clipper2Lib
       }
     }
 
-    private int DoMaxima(int e)
+    private int DoMaxima(int e, CancellationToken cancel)
     {
       int nextE, prevE, maxPair;
+      cancel.ThrowIfCancellationRequested();
       prevE = A(e).prevInAEL;
       nextE = A(e).nextInAEL;
       if (IsOpenEnd(A(e)))
@@ -3401,6 +3422,7 @@ namespace Clipper2Lib
       // process any edges between maxima pair ...
       while (nextE != maxPair)
       {
+        cancel.ThrowIfCancellationRequested();
         IntersectEdges(e, nextE, A(e).top);
         SwapPositionsInAEL(e, nextE);
         nextE = A(e).nextInAEL;
@@ -3590,7 +3612,8 @@ namespace Clipper2Lib
 
     // Clipper64 / ClipperD support ---------------------------------------------
 
-    internal void BuildPaths64(Paths64 solutionClosed, Paths64? solutionOpen)
+    internal void BuildPaths64(Paths64 solutionClosed, Paths64? solutionOpen,
+      CancellationToken cancel = default)
     {
       solutionClosed.Clear();
       if (solutionOpen != null) solutionOpen.Clear();
@@ -3600,6 +3623,7 @@ namespace Clipper2Lib
       // calls to CleanCollinear which calls FixSelfIntersects
       for (int i = 0; i < _outrecList.Count; ++i)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec outrec = _outrecList[i];
         if (outrec.pts < 0) continue;
 
@@ -3621,7 +3645,8 @@ namespace Clipper2Lib
       }
     }
 
-    internal void BuildTree64(PolyPath64 polytree, Paths64? openPaths)
+    internal void BuildTree64(PolyPath64 polytree, Paths64? openPaths,
+      CancellationToken cancel = default)
     {
       polytree.Clear();
       openPaths?.Clear();
@@ -3631,6 +3656,7 @@ namespace Clipper2Lib
       // OutRec (via FixOutRecPts & CleanCollinear)
       for (int i = 0; i < _outrecList.Count; ++i)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec outrec = _outrecList[i];
         if (outrec.pts < 0) continue;
 
@@ -3647,7 +3673,8 @@ namespace Clipper2Lib
       }
     }
 
-    internal void BuildPathsD(PathsD solutionClosed, PathsD? solutionOpen, double invScale)
+    internal void BuildPathsD(PathsD solutionClosed, PathsD? solutionOpen, double invScale,
+      CancellationToken cancel = default)
     {
       solutionClosed.Clear();
       if (solutionOpen != null) solutionOpen.Clear();
@@ -3657,6 +3684,7 @@ namespace Clipper2Lib
       // OutRec (via FixOutRecPts)
       for (int i = 0; i < _outrecList.Count; ++i)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec outrec = _outrecList[i];
         if (outrec.pts < 0) continue;
 
@@ -3676,7 +3704,8 @@ namespace Clipper2Lib
       }
     }
 
-    internal void BuildTreeD(PolyPathD polytree, PathsD? openPaths, double invScale)
+    internal void BuildTreeD(PolyPathD polytree, PathsD? openPaths, double invScale,
+      CancellationToken cancel = default)
     {
       polytree.Clear();
       openPaths?.Clear();
@@ -3687,7 +3716,7 @@ namespace Clipper2Lib
       _treeInvScale = invScale;
       try
       {
-        BuildTreeDCore(polytree, openPaths, invScale);
+        BuildTreeDCore(polytree, openPaths, invScale, cancel);
       }
       finally
       {
@@ -3695,11 +3724,13 @@ namespace Clipper2Lib
       }
     }
 
-    private void BuildTreeDCore(PolyPathD polytree, PathsD? openPaths, double invScale)
+    private void BuildTreeDCore(PolyPathD polytree, PathsD? openPaths, double invScale,
+      CancellationToken cancel)
     {
 
       for (int i = 0; i < _outrecList.Count; ++i)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec outrec = _outrecList[i];
         if (outrec.pts < 0) continue;
 
@@ -3716,9 +3747,10 @@ namespace Clipper2Lib
       }
     }
 
-    internal bool ExecuteInternal64(ClipType clipType, FillRule fillRule, bool usePolytrees)
+    internal bool ExecuteInternal64(ClipType clipType, FillRule fillRule, bool usePolytrees,
+      CancellationToken cancel = default)
     {
-      return ExecuteInternal(clipType, fillRule, usePolytrees);
+      return ExecuteInternal(clipType, fillRule, usePolytrees, cancel);
     }
   }
 
@@ -3788,46 +3820,48 @@ namespace Clipper2Lib
     }
 
     public bool Execute(ClipType clipType, FillRule fillRule,
-      PolyTree64 polytree, Paths64 openPaths)
+      PolyTree64 polytree, Paths64 openPaths, CancellationToken cancel = default)
     {
-      if (ExecuteInternal64(clipType, fillRule, true))
+      if (ExecuteInternal64(clipType, fillRule, true, cancel))
       {
         openPaths.Clear();
         polytree.Clear();
-        BuildTree64(polytree, openPaths);
+        BuildTree64(polytree, openPaths, cancel);
       }
       CleanUp();
       return _succeeded;
     }
 
-    public bool Execute(ClipType clipType, FillRule fillRule, PolyTree64 polytree)
+    public bool Execute(ClipType clipType, FillRule fillRule, PolyTree64 polytree,
+      CancellationToken cancel = default)
     {
       // nb: the open paths are dropped, so they are not even built
-      if (ExecuteInternal64(clipType, fillRule, true))
+      if (ExecuteInternal64(clipType, fillRule, true, cancel))
       {
         polytree.Clear();
-        BuildTree64(polytree, null);
+        BuildTree64(polytree, null, cancel);
       }
       CleanUp();
       return _succeeded;
     }
 
     public bool Execute(ClipType clipType, FillRule fillRule,
-      Paths64 solutionClosed, Paths64 openPaths)
+      Paths64 solutionClosed, Paths64 openPaths, CancellationToken cancel = default)
     {
       solutionClosed.Clear();
       openPaths.Clear();
-      if (ExecuteInternal64(clipType, fillRule, false))
-        BuildPaths64(solutionClosed, openPaths);
+      if (ExecuteInternal64(clipType, fillRule, false, cancel))
+        BuildPaths64(solutionClosed, openPaths, cancel);
       CleanUp();
       return _succeeded;
     }
 
-    public bool Execute(ClipType clipType, FillRule fillRule, Paths64 solutionClosed)
+    public bool Execute(ClipType clipType, FillRule fillRule, Paths64 solutionClosed,
+      CancellationToken cancel = default)
     {
       solutionClosed.Clear();
-      if (ExecuteInternal64(clipType, fillRule, false))
-        BuildPaths64(solutionClosed, null);
+      if (ExecuteInternal64(clipType, fillRule, false, cancel))
+        BuildPaths64(solutionClosed, null, cancel);
       CleanUp();
       return _succeeded;
     }
@@ -3836,11 +3870,12 @@ namespace Clipper2Lib
     /// Execute(clipType, fillRule, solution) with the result de-scaled into
     /// PathsD (what ScalePathsD(solution, invScale) would return).
     /// </summary>
-    internal bool ExecuteD(ClipType clipType, FillRule fillRule, PathsD solutionClosed, double invScale)
+    internal bool ExecuteD(ClipType clipType, FillRule fillRule, PathsD solutionClosed, double invScale,
+      CancellationToken cancel = default)
     {
       solutionClosed.Clear();
-      if (ExecuteInternal64(clipType, fillRule, false))
-        BuildPathsD(solutionClosed, null, invScale);
+      if (ExecuteInternal64(clipType, fillRule, false, cancel))
+        BuildPathsD(solutionClosed, null, invScale, cancel);
       CleanUp();
       return _succeeded;
     }
@@ -3967,57 +4002,59 @@ namespace Clipper2Lib
     public void AddClip(PathsD paths) { AddPaths(paths, PathType.Clip, false); }
 
     public bool Execute(ClipType clipType, FillRule fillRule,
-      PathsD solutionClosed, PathsD openPaths)
+      PathsD solutionClosed, PathsD openPaths, CancellationToken cancel = default)
     {
 #if USINGZ
       CheckCallback();
 #endif
-      if (ExecuteInternal64(clipType, fillRule, false))
-        BuildPathsD(solutionClosed, openPaths, _invScale);
+      if (ExecuteInternal64(clipType, fillRule, false, cancel))
+        BuildPathsD(solutionClosed, openPaths, _invScale, cancel);
       CleanUp();
       return _succeeded;
     }
 
-    public bool Execute(ClipType clipType, FillRule fillRule, PathsD solutionClosed)
+    public bool Execute(ClipType clipType, FillRule fillRule, PathsD solutionClosed,
+      CancellationToken cancel = default)
     {
 #if USINGZ
       CheckCallback();
 #endif
       // nb: the open paths are dropped, so they are not even built (and, as in
       // the overload with an open path list, a failed run leaves the list as is)
-      if (ExecuteInternal64(clipType, fillRule, false))
-        BuildPathsD(solutionClosed, null, _invScale);
+      if (ExecuteInternal64(clipType, fillRule, false, cancel))
+        BuildPathsD(solutionClosed, null, _invScale, cancel);
       CleanUp();
       return _succeeded;
     }
 
     public bool Execute(ClipType clipType, FillRule fillRule,
-      PolyTreeD polytree, PathsD openPaths)
+      PolyTreeD polytree, PathsD openPaths, CancellationToken cancel = default)
     {
 #if USINGZ
       CheckCallback();
 #endif
-      if (ExecuteInternal64(clipType, fillRule, true))
+      if (ExecuteInternal64(clipType, fillRule, true, cancel))
       {
         polytree.Clear();
         polytree.Scale = _invScale;
         openPaths.Clear();
-        BuildTreeD(polytree, openPaths, _invScale);
+        BuildTreeD(polytree, openPaths, _invScale, cancel);
       }
       CleanUp();
       return _succeeded;
     }
 
-    public bool Execute(ClipType clipType, FillRule fillRule, PolyTreeD polytree)
+    public bool Execute(ClipType clipType, FillRule fillRule, PolyTreeD polytree,
+      CancellationToken cancel = default)
     {
 #if USINGZ
       CheckCallback();
 #endif
-      if (ExecuteInternal64(clipType, fillRule, true))
+      if (ExecuteInternal64(clipType, fillRule, true, cancel))
       {
         polytree.Clear();
         polytree.Scale = _invScale;
-        BuildTreeD(polytree, null, _invScale);
+        BuildTreeD(polytree, null, _invScale, cancel);
       }
       CleanUp();
       return _succeeded;

@@ -28,6 +28,7 @@
 #nullable enable
 using System;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -47,13 +48,15 @@ namespace Clipper2Lib
   {
     private const int insertionThreshold = 16;
 
-    public static void Sort<T, TComparer>(Span<T> items, TComparer comparer)
+    public static void Sort<T, TComparer>(Span<T> items, TComparer comparer,
+      CancellationToken cancel = default)
       where TComparer : struct, ISortComparer<T>
     {
       int n = items.Length;
       if (n < 2) return;
-      Loop(items, 0, n, 2 * FloorLog2(n), comparer);
-      FinalInsertionSort(items, 0, n, comparer);
+      cancel.ThrowIfCancellationRequested();
+      Loop(items, 0, n, 2 * FloorLog2(n), comparer, cancel);
+      FinalInsertionSort(items, 0, n, comparer, cancel);
     }
 
     private static int FloorLog2(int n)
@@ -63,19 +66,21 @@ namespace Clipper2Lib
       return result;
     }
 
-    private static void Loop<T, TComparer>(Span<T> items, int lo, int hi, int depthLimit, TComparer comparer)
+    private static void Loop<T, TComparer>(Span<T> items, int lo, int hi, int depthLimit, TComparer comparer,
+      CancellationToken cancel)
       where TComparer : struct, ISortComparer<T>
     {
       while (hi - lo > insertionThreshold)
       {
+        cancel.ThrowIfCancellationRequested();
         if (depthLimit == 0)
         {
-          PartialSort(items, lo, hi, comparer);
+          PartialSort(items, lo, hi, comparer, cancel);
           return;
         }
         depthLimit--;
         int cut = UnguardedPartitionPivot(items, lo, hi, comparer);
-        Loop(items, cut, hi, depthLimit, comparer);
+        Loop(items, cut, hi, depthLimit, comparer, cancel);
         hi = cut;
       }
     }
@@ -129,13 +134,18 @@ namespace Clipper2Lib
       }
     }
 
-    private static void FinalInsertionSort<T, TComparer>(Span<T> items, int lo, int hi, TComparer comparer)
+    private static void FinalInsertionSort<T, TComparer>(Span<T> items, int lo, int hi, TComparer comparer,
+      CancellationToken cancel)
       where TComparer : struct, ISortComparer<T>
     {
       if (hi - lo > insertionThreshold)
       {
         InsertionSort(items, lo, lo + insertionThreshold, comparer);
-        for (int i = lo + insertionThreshold; i < hi; i++) LinearInsert(items, i, lo, comparer);
+        for (int i = lo + insertionThreshold; i < hi; i++)
+        {
+          cancel.ThrowIfCancellationRequested();
+          LinearInsert(items, i, lo, comparer);
+        }
       }
       else
       {
@@ -184,13 +194,19 @@ namespace Clipper2Lib
 
     /// <summary>Heap sort fallback (libstdc++ __partial_sort over the whole range)
     /// used when the quicksort recursion gets too deep.</summary>
-    private static void PartialSort<T, TComparer>(Span<T> items, int lo, int hi, TComparer comparer)
+    private static void PartialSort<T, TComparer>(Span<T> items, int lo, int hi, TComparer comparer,
+      CancellationToken cancel)
       where TComparer : struct, ISortComparer<T>
     {
       int n = hi - lo;
-      for (int i = n / 2; i > 0; i--) SiftDown(items, lo, i, n, comparer);
+      for (int i = n / 2; i > 0; i--)
+      {
+        cancel.ThrowIfCancellationRequested();
+        SiftDown(items, lo, i, n, comparer);
+      }
       for (int end = n - 1; end > 0; end--)
       {
+        cancel.ThrowIfCancellationRequested();
         Swap(items, lo, lo + end);
         SiftDown(items, lo, 1, end, comparer);
       }

@@ -26,6 +26,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 #if USINGZ
@@ -47,15 +48,15 @@ namespace Clipper2Lib
     /// The output is deterministic (it does not depend on the thread count).
     /// </summary>
     public static Paths64 BooleanOpParallel(ClipType clipType, FillRule fillRule,
-      Paths64 subject, Paths64? clip = null)
+      Paths64 subject, Paths64? clip = null, CancellationToken cancel = default)
     {
-      List<(Paths64 subject, Paths64 clip)>? clusters = FindClusters(subject, clip);
+      List<(Paths64 subject, Paths64 clip)>? clusters = FindClusters(subject, clip, cancel);
       if (clusters == null)
-        return BooleanOp(clipType, fillRule, subject, clip);
+        return BooleanOp(clipType, fillRule, subject, clip, cancel);
 
       Paths64[] parts = new Paths64[clusters.Count];
-      Parallel.For(0, clusters.Count, c =>
-        parts[c] = BooleanOp(clipType, fillRule, clusters[c].subject, clusters[c].clip));
+      Parallel.For(0, clusters.Count, new ParallelOptions { CancellationToken = cancel }, c =>
+        parts[c] = BooleanOp(clipType, fillRule, clusters[c].subject, clusters[c].clip, cancel));
 
       int total = 0;
       foreach (Paths64 part in parts) total += part.Count;
@@ -71,19 +72,19 @@ namespace Clipper2Lib
     /// its own polygons, because clusters cannot contain one another).
     /// </summary>
     public static void BooleanOpParallel(ClipType clipType, FillRule fillRule,
-      Paths64 subject, Paths64? clip, PolyTree64 polytree)
+      Paths64 subject, Paths64? clip, PolyTree64 polytree, CancellationToken cancel = default)
     {
-      List<(Paths64 subject, Paths64 clip)>? clusters = FindClusters(subject, clip);
+      List<(Paths64 subject, Paths64 clip)>? clusters = FindClusters(subject, clip, cancel);
       if (clusters == null)
       {
-        BooleanOp(clipType, fillRule, subject, clip, polytree);
+        BooleanOp(clipType, fillRule, subject, clip, polytree, cancel);
         return;
       }
       PolyTree64[] parts = new PolyTree64[clusters.Count];
-      Parallel.For(0, clusters.Count, c =>
+      Parallel.For(0, clusters.Count, new ParallelOptions { CancellationToken = cancel }, c =>
       {
         PolyTree64 t = new PolyTree64();
-        BooleanOp(clipType, fillRule, clusters[c].subject, clusters[c].clip, t);
+        BooleanOp(clipType, fillRule, clusters[c].subject, clusters[c].clip, t, cancel);
         parts[c] = t;
       });
       polytree.Clear();
@@ -96,37 +97,39 @@ namespace Clipper2Lib
     /// clipped as a ClipperD with that precision would clip it.
     /// </summary>
     public static PathsD BooleanOpParallel(ClipType clipType, FillRule fillRule,
-      PathsD subject, PathsD? clip = null, int precision = 2)
+      PathsD subject, PathsD? clip = null, int precision = 2, CancellationToken cancel = default)
     {
       double scale = ClipperDScale(ref precision);
       Paths64 result = BooleanOpParallel(clipType, fillRule,
-        ScaleIn(subject, scale), clip == null ? null : ScaleIn(clip, scale));
+        ScaleIn(subject, scale), clip == null ? null : ScaleIn(clip, scale), cancel);
       return ScalePathsD(result, 1 / scale);
     }
 
     /// <summary>The PathsD form with a polytree result.</summary>
     public static void BooleanOpParallel(ClipType clipType, FillRule fillRule,
-      PathsD subject, PathsD? clip, PolyTreeD polytree, int precision = 2)
+      PathsD subject, PathsD? clip, PolyTreeD polytree, int precision = 2, CancellationToken cancel = default)
     {
       double scale = ClipperDScale(ref precision);
       PolyTree64 tree = new PolyTree64();
       BooleanOpParallel(clipType, fillRule,
-        ScaleIn(subject, scale), clip == null ? null : ScaleIn(clip, scale), tree);
+        ScaleIn(subject, scale), clip == null ? null : ScaleIn(clip, scale), tree, cancel);
       polytree.Clear();
       polytree.Scale = 1 / scale;
-      CopyTree(tree, polytree);
+      CopyTree(tree, polytree, cancel);
     }
 
     /// <summary>Union of independent clusters in parallel (see BooleanOpParallel).</summary>
-    public static Paths64 UnionParallel(Paths64 subject, FillRule fillRule)
+    public static Paths64 UnionParallel(Paths64 subject, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOpParallel(ClipType.Union, fillRule, subject, null);
+      return BooleanOpParallel(ClipType.Union, fillRule, subject, null, cancel);
     }
 
     /// <summary>Union of independent clusters in parallel (see BooleanOpParallel).</summary>
-    public static PathsD UnionParallel(PathsD subject, FillRule fillRule, int precision = 2)
+    public static PathsD UnionParallel(PathsD subject, FillRule fillRule, int precision = 2,
+      CancellationToken cancel = default)
     {
-      return BooleanOpParallel(ClipType.Union, fillRule, subject, null, precision);
+      return BooleanOpParallel(ClipType.Union, fillRule, subject, null, precision, cancel);
     }
 
     // helpers ---------------------------------------------------------------
@@ -138,7 +141,8 @@ namespace Clipper2Lib
     /// Returns null when splitting cannot pay off (a small input, or a single
     /// cluster), in which case the caller runs the plain operation.
     /// </summary>
-    private static List<(Paths64 subject, Paths64 clip)>? FindClusters(Paths64 subject, Paths64? clip)
+    private static List<(Paths64 subject, Paths64 clip)>? FindClusters(Paths64 subject, Paths64? clip,
+      CancellationToken cancel)
     {
       int ns = subject.Count, nc = clip?.Count ?? 0, n = ns + nc;
       long totalPoints = 0;
@@ -153,6 +157,7 @@ namespace Clipper2Lib
       int valid = 0;
       for (int i = 0; i < n; i++)
       {
+        cancel.ThrowIfCancellationRequested();
         Path64 p = PathAt(i);
         if (p.Count == 0) continue; // an empty path contributes nothing
         box[i] = InternalClipper.GetBounds(p);
@@ -170,6 +175,7 @@ namespace Clipper2Lib
       List<int> active = new List<int>();
       for (int k = 0; k < valid; k++)
       {
+        cancel.ThrowIfCancellationRequested();
         int i = order[k];
         Rect64 r = box[i];
         int w = 0;
@@ -214,13 +220,14 @@ namespace Clipper2Lib
       source._childs.Clear();
     }
 
-    private static void CopyTree(PolyPath64 source, PolyPathD target)
+    private static void CopyTree(PolyPath64 source, PolyPathD target, CancellationToken cancel)
     {
       for (int i = 0; i < source.Count; i++)
       {
+        cancel.ThrowIfCancellationRequested();
         PolyPath64 child = source[i];
         PolyPathD copy = (PolyPathD) target.AddChild(child.Polygon!);
-        CopyTree(child, copy);
+        CopyTree(child, copy, cancel);
       }
     }
 

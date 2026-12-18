@@ -13,6 +13,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -33,7 +34,7 @@ namespace Clipper2Lib
     /// only the result itself is allocated.
     /// </summary>
     private static Paths64 MinkowskiUnion(Path64 pattern, Path64 path,
-      bool isSum, bool isClosed)
+      bool isSum, bool isClosed, CancellationToken cancel)
     {
       int delta = isClosed ? 0 : 1;
       int patLen = pattern.Count, pathLen = path.Count;
@@ -52,6 +53,7 @@ namespace Clipper2Lib
         int h = patLen - 1;
         for (int i = delta; i < pathLen; ++i)
         {
+          cancel.ThrowIfCancellationRequested();
           Point64 pg = pts[g], pi = pts[i];
           for (int j = 0; j < patLen; j++)
           {
@@ -77,7 +79,7 @@ namespace Clipper2Lib
           }
           g = i;
         }
-        c.Execute(ClipType.Union, FillRule.NonZero, solution);
+        c.Execute(ClipType.Union, FillRule.NonZero, solution, cancel);
       }
       finally
       {
@@ -86,29 +88,33 @@ namespace Clipper2Lib
       return solution;
     }
 
-    public static Paths64 Sum(Path64 pattern, Path64 path, bool isClosed)
+    public static Paths64 Sum(Path64 pattern, Path64 path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return MinkowskiUnion(pattern, path, true, isClosed);
+      return MinkowskiUnion(pattern, path, true, isClosed, cancel);
     }
 
-    public static PathsD Sum(PathD pattern, PathD path, bool isClosed, int decimalPlaces = 2)
+    public static PathsD Sum(PathD pattern, PathD path, bool isClosed, int decimalPlaces = 2,
+      CancellationToken cancel = default)
     {
       double scale = Math.Pow(10, decimalPlaces);
       Paths64 tmp = MinkowskiUnion(Clipper.ScalePath64(pattern, scale),
-        Clipper.ScalePath64(path, scale), true, isClosed);
+        Clipper.ScalePath64(path, scale), true, isClosed, cancel);
       return Clipper.ScalePathsD(tmp, 1 / scale);
     }
 
-    public static Paths64 Diff(Path64 pattern, Path64 path, bool isClosed)
+    public static Paths64 Diff(Path64 pattern, Path64 path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return MinkowskiUnion(pattern, path, false, isClosed);
+      return MinkowskiUnion(pattern, path, false, isClosed, cancel);
     }
 
-    public static PathsD Diff(PathD pattern, PathD path, bool isClosed, int decimalPlaces = 2)
+    public static PathsD Diff(PathD pattern, PathD path, bool isClosed, int decimalPlaces = 2,
+      CancellationToken cancel = default)
     {
       double scale = Math.Pow(10, decimalPlaces);
       Paths64 tmp = MinkowskiUnion(Clipper.ScalePath64(pattern, scale),
-        Clipper.ScalePath64(path, scale), false, isClosed);
+        Clipper.ScalePath64(path, scale), false, isClosed, cancel);
       return Clipper.ScalePathsD(tmp, 1 / scale);
     }
   }

@@ -14,6 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -34,62 +35,68 @@ namespace Clipper2Lib
 
     // Boolean operations --------------------------------------------------------
 
-    public static Paths64 Intersect(Paths64 subject, Paths64 clip, FillRule fillRule)
+    public static Paths64 Intersect(Paths64 subject, Paths64 clip, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Intersection, fillRule, subject, clip);
+      return BooleanOp(ClipType.Intersection, fillRule, subject, clip, cancel);
     }
 
     public static PathsD Intersect(PathsD subject, PathsD clip,
-      FillRule fillRule, int precision = 2)
+      FillRule fillRule, int precision = 2, CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Intersection, fillRule, subject, clip, precision);
+      return BooleanOp(ClipType.Intersection, fillRule, subject, clip, precision, cancel);
     }
 
-    public static Paths64 Union(Paths64 subject, FillRule fillRule)
+    public static Paths64 Union(Paths64 subject, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Union, fillRule, subject, null);
+      return BooleanOp(ClipType.Union, fillRule, subject, null, cancel);
     }
 
-    public static Paths64 Union(Paths64 subject, Paths64 clip, FillRule fillRule)
+    public static Paths64 Union(Paths64 subject, Paths64 clip, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Union, fillRule, subject, clip);
+      return BooleanOp(ClipType.Union, fillRule, subject, clip, cancel);
     }
 
-    public static PathsD Union(PathsD subject, FillRule fillRule)
+    public static PathsD Union(PathsD subject, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Union, fillRule, subject, null);
+      return BooleanOp(ClipType.Union, fillRule, subject, null, cancel);
     }
 
     public static PathsD Union(PathsD subject, PathsD clip,
-      FillRule fillRule, int precision = 2)
+      FillRule fillRule, int precision = 2, CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Union, fillRule, subject, clip, precision);
+      return BooleanOp(ClipType.Union, fillRule, subject, clip, precision, cancel);
     }
 
-    public static Paths64 Difference(Paths64 subject, Paths64 clip, FillRule fillRule)
+    public static Paths64 Difference(Paths64 subject, Paths64 clip, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Difference, fillRule, subject, clip);
+      return BooleanOp(ClipType.Difference, fillRule, subject, clip, cancel);
     }
 
     public static PathsD Difference(PathsD subject, PathsD clip,
-      FillRule fillRule, int precision = 2)
+      FillRule fillRule, int precision = 2, CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Difference, fillRule, subject, clip, precision);
+      return BooleanOp(ClipType.Difference, fillRule, subject, clip, precision, cancel);
     }
 
-    public static Paths64 Xor(Paths64 subject, Paths64 clip, FillRule fillRule)
+    public static Paths64 Xor(Paths64 subject, Paths64 clip, FillRule fillRule,
+      CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Xor, fillRule, subject, clip);
+      return BooleanOp(ClipType.Xor, fillRule, subject, clip, cancel);
     }
 
     public static PathsD Xor(PathsD subject, PathsD clip,
-      FillRule fillRule, int precision = 2)
+      FillRule fillRule, int precision = 2, CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Xor, fillRule, subject, clip, precision);
+      return BooleanOp(ClipType.Xor, fillRule, subject, clip, precision, cancel);
     }
 
     public static Paths64 BooleanOp(ClipType clipType, FillRule fillRule,
-      Paths64 subject, Paths64? clip)
+      Paths64 subject, Paths64? clip, CancellationToken cancel = default)
     {
       Paths64 solution = new Paths64();
       if (subject == null) return solution;
@@ -100,7 +107,7 @@ namespace Clipper2Lib
         c.AddSubject(subject);
         if (clip != null && clip.Count > 0)
           c.AddClip(clip);
-        c.Execute(clipType, fillRule, solution);
+        c.Execute(clipType, fillRule, solution, cancel);
       }
       finally
       {
@@ -110,7 +117,7 @@ namespace Clipper2Lib
     }
 
     public static void BooleanOp(ClipType clipType, FillRule fillRule,
-      Paths64 subject, Paths64? clip, PolyTree64 polytree)
+      Paths64 subject, Paths64? clip, PolyTree64 polytree, CancellationToken cancel = default)
     {
       if (subject == null) return;
       Clipper64 c = Clipper64.RentShared();
@@ -119,7 +126,7 @@ namespace Clipper2Lib
         c.AddSubject(subject);
         if (clip != null && clip.Count > 0)
           c.AddClip(clip);
-        c.Execute(clipType, fillRule, polytree);
+        c.Execute(clipType, fillRule, polytree, cancel);
       }
       finally
       {
@@ -128,13 +135,13 @@ namespace Clipper2Lib
     }
 
     public static void BooleanOp(ClipType clipType, Paths64 subject,
-      Paths64? clip, PolyTree64 tree, FillRule fillRule)
+      Paths64? clip, PolyTree64 tree, FillRule fillRule, CancellationToken cancel = default)
     {
-      BooleanOp(clipType, fillRule, subject, clip, tree);
+      BooleanOp(clipType, fillRule, subject, clip, tree, cancel);
     }
 
     public static PathsD BooleanOp(ClipType clipType, FillRule fillRule,
-      PathsD subject, PathsD? clip, int precision = 2)
+      PathsD subject, PathsD? clip, int precision = 2, CancellationToken cancel = default)
     {
       PathsD solution = new PathsD();
       ClipperD engine = ClipperD.RentShared(precision);
@@ -143,7 +150,7 @@ namespace Clipper2Lib
         engine.AddSubject(subject);
         if (clip != null && clip.Count > 0)
           engine.AddClip(clip);
-        engine.Execute(clipType, fillRule, solution);
+        engine.Execute(clipType, fillRule, solution, cancel);
       }
       finally
       {
@@ -153,7 +160,8 @@ namespace Clipper2Lib
     }
 
     public static void BooleanOp(ClipType clipType, FillRule fillRule,
-      PathsD subject, PathsD? clip, PolyTreeD polytree, int precision = 2)
+      PathsD subject, PathsD? clip, PolyTreeD polytree, int precision = 2,
+      CancellationToken cancel = default)
     {
       if (subject == null) return;
       ClipperD engine = ClipperD.RentShared(precision);
@@ -162,7 +170,7 @@ namespace Clipper2Lib
         engine.AddSubject(subject);
         if (clip != null && clip.Count > 0)
           engine.AddClip(clip);
-        engine.Execute(clipType, fillRule, polytree);
+        engine.Execute(clipType, fillRule, polytree, cancel);
       }
       finally
       {
@@ -171,28 +179,31 @@ namespace Clipper2Lib
     }
 
     public static void BooleanOp(ClipType clipType, PathsD subject,
-      PathsD? clip, PolyTreeD tree, FillRule fillRule, int precision = 2)
+      PathsD? clip, PolyTreeD tree, FillRule fillRule, int precision = 2,
+      CancellationToken cancel = default)
     {
-      BooleanOp(clipType, fillRule, subject, clip, tree, precision);
+      BooleanOp(clipType, fillRule, subject, clip, tree, precision, cancel);
     }
 
     // Offsetting ----------------------------------------------------------------
 
     public static Paths64 InflatePaths(Paths64 paths, double delta,
       JoinType joinType, EndType endType,
-      double miterLimit = 2.0, double arcTolerance = 0.0)
+      double miterLimit = 2.0, double arcTolerance = 0.0,
+      CancellationToken cancel = default)
     {
       if (delta == 0.0) return paths;
       ClipperOffset co = new ClipperOffset(miterLimit, arcTolerance);
       co.AddPaths(paths, joinType, endType);
       Paths64 solution = new Paths64();
-      co.Execute(delta, solution);
+      co.Execute(delta, solution, cancel);
       return solution;
     }
 
     public static PathsD InflatePaths(PathsD paths, double delta,
       JoinType joinType, EndType endType, double miterLimit = 2.0,
-      int precision = 2, double arcTolerance = 0.0)
+      int precision = 2, double arcTolerance = 0.0,
+      CancellationToken cancel = default)
     {
       InternalClipper.CheckPrecision(precision);
       if (delta == 0.0) return paths;
@@ -204,27 +215,28 @@ namespace Clipper2Lib
       // the (de-scaled) PathD result directly - the same points ScalePathsD gave
       co.AddPathsOwned(tmp, joinType, endType);
       PathsD result = new PathsD();
-      co.ExecuteScaled(delta * scale, result, 1 / scale);
+      co.ExecuteScaled(delta * scale, result, 1 / scale, cancel);
       return result;
     }
 
     // Rect clipping -------------------------------------------------------------
 
-    public static Paths64 RectClip(Rect64 rect, Paths64 paths)
+    public static Paths64 RectClip(Rect64 rect, Paths64 paths, CancellationToken cancel = default)
     {
       if (rect.IsEmpty() || paths.Count == 0) return new Paths64();
       RectClip64 rc = new RectClip64(rect);
-      return rc.Execute(paths);
+      return rc.Execute(paths, cancel);
     }
 
-    public static Paths64 RectClip(Rect64 rect, Path64 path)
+    public static Paths64 RectClip(Rect64 rect, Path64 path, CancellationToken cancel = default)
     {
       if (rect.IsEmpty() || path.Count == 0) return new Paths64();
       Paths64 tmp = new Paths64(1) { path };
-      return RectClip(rect, tmp);
+      return RectClip(rect, tmp, cancel);
     }
 
-    public static PathsD RectClip(RectD rect, PathsD paths, int precision = 2)
+    public static PathsD RectClip(RectD rect, PathsD paths, int precision = 2,
+      CancellationToken cancel = default)
     {
       InternalClipper.CheckPrecision(precision);
       if (rect.IsEmpty() || paths.Count == 0) return new PathsD();
@@ -232,32 +244,34 @@ namespace Clipper2Lib
       Rect64 r = ScaleRect(rect, scale);
       Paths64 tmpPath = ScalePathsTouchingRect(paths, scale, r, 3);
       RectClip64 rc = new RectClip64(r);
-      tmpPath = rc.Execute(tmpPath);
+      tmpPath = rc.Execute(tmpPath, cancel);
       return ScalePathsD(tmpPath, 1 / scale);
     }
 
-    public static PathsD RectClip(RectD rect, PathD path, int precision = 2)
+    public static PathsD RectClip(RectD rect, PathD path, int precision = 2,
+      CancellationToken cancel = default)
     {
       if (rect.IsEmpty() || path.Count == 0) return new PathsD();
       PathsD tmp = new PathsD(1) { path };
-      return RectClip(rect, tmp, precision);
+      return RectClip(rect, tmp, precision, cancel);
     }
 
-    public static Paths64 RectClipLines(Rect64 rect, Paths64 paths)
+    public static Paths64 RectClipLines(Rect64 rect, Paths64 paths, CancellationToken cancel = default)
     {
       if (rect.IsEmpty() || paths.Count == 0) return new Paths64();
       RectClipLines64 rc = new RectClipLines64(rect);
-      return rc.Execute(paths);
+      return rc.Execute(paths, cancel);
     }
 
-    public static Paths64 RectClipLines(Rect64 rect, Path64 path)
+    public static Paths64 RectClipLines(Rect64 rect, Path64 path, CancellationToken cancel = default)
     {
       if (rect.IsEmpty() || path.Count == 0) return new Paths64();
       Paths64 tmp = new Paths64(1) { path };
-      return RectClipLines(rect, tmp);
+      return RectClipLines(rect, tmp, cancel);
     }
 
-    public static PathsD RectClipLines(RectD rect, PathsD paths, int precision = 2)
+    public static PathsD RectClipLines(RectD rect, PathsD paths, int precision = 2,
+      CancellationToken cancel = default)
     {
       InternalClipper.CheckPrecision(precision);
       if (rect.IsEmpty() || paths.Count == 0) return new PathsD();
@@ -265,7 +279,7 @@ namespace Clipper2Lib
       Rect64 r = ScaleRect(rect, scale);
       Paths64 tmpPath = ScalePathsTouchingRect(paths, scale, r, 2);
       RectClipLines64 rc = new RectClipLines64(r);
-      tmpPath = rc.Execute(tmpPath);
+      tmpPath = rc.Execute(tmpPath, cancel);
       return ScalePathsD(tmpPath, 1 / scale);
     }
 
@@ -307,24 +321,28 @@ namespace Clipper2Lib
 
     // Minkowski -----------------------------------------------------------------
 
-    public static Paths64 MinkowskiSum(Path64 pattern, Path64 path, bool isClosed)
+    public static Paths64 MinkowskiSum(Path64 pattern, Path64 path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return Minkowski.Sum(pattern, path, isClosed);
+      return Minkowski.Sum(pattern, path, isClosed, cancel);
     }
 
-    public static PathsD MinkowskiSum(PathD pattern, PathD path, bool isClosed)
+    public static PathsD MinkowskiSum(PathD pattern, PathD path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return Minkowski.Sum(pattern, path, isClosed);
+      return Minkowski.Sum(pattern, path, isClosed, 2, cancel);
     }
 
-    public static Paths64 MinkowskiDiff(Path64 pattern, Path64 path, bool isClosed)
+    public static Paths64 MinkowskiDiff(Path64 pattern, Path64 path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return Minkowski.Diff(pattern, path, isClosed);
+      return Minkowski.Diff(pattern, path, isClosed, cancel);
     }
 
-    public static PathsD MinkowskiDiff(PathD pattern, PathD path, bool isClosed)
+    public static PathsD MinkowskiDiff(PathD pattern, PathD path, bool isClosed,
+      CancellationToken cancel = default)
     {
-      return Minkowski.Diff(pattern, path, isClosed);
+      return Minkowski.Diff(pattern, path, isClosed, 2, cancel);
     }
 
     // Area / orientation --------------------------------------------------------
@@ -1591,14 +1609,14 @@ namespace Clipper2Lib
     // Triangulation -------------------------------------------------------------
 
     public static TriangulateResult Triangulate(Paths64 pp, out Paths64 solution,
-      bool useDelaunay = true)
+      bool useDelaunay = true, CancellationToken cancel = default)
     {
       Delaunay d = new Delaunay(useDelaunay);
-      return d.Execute(pp, out solution);
+      return d.Execute(pp, out solution, cancel);
     }
 
     public static TriangulateResult Triangulate(PathsD pp, int decPlaces,
-      out PathsD solution, bool useDelaunay = true)
+      out PathsD solution, bool useDelaunay = true, CancellationToken cancel = default)
     {
       double scale;
       if (decPlaces <= 0) scale = 1.0;
@@ -1608,7 +1626,7 @@ namespace Clipper2Lib
       Paths64 pp64 = ScalePaths64(pp, scale);
 
       Delaunay d = new Delaunay(useDelaunay);
-      TriangulateResult result = d.Execute(pp64, out Paths64 sol64);
+      TriangulateResult result = d.Execute(pp64, out Paths64 sol64, cancel);
       if (result == TriangulateResult.success)
         solution = ScalePathsD(sol64, 1.0 / scale);
       else
