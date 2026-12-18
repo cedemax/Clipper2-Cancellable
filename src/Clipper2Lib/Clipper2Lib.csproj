@@ -5,14 +5,11 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <RootNamespace>Clipper2Lib</RootNamespace>
     <AssemblyName>Clipper2Lib</AssemblyName>
-    <PackageId>Clipper2Sharp</PackageId>
-    <Title>Clipper2Sharp</Title>
-    <Description>Polygon Clipping and Offsetting library - a from scratch C# port of the Clipper2 C++ implementation. Fully managed C#, platform independent (Windows, Linux, macOS, WebAssembly), no P/Invoke, no native dependency, no unsafe code, no NuGet dependencies.</Description>
-    <PackageTags>geometry;polygon;clipping;inflate;intersection;union;difference;offsetting;boolean-operations</PackageTags>
-    <!-- the interactive demo of this package (running as WebAssembly) -->
-    <PackageProjectUrl>https://dimq1.github.io/Clipper2Sharp/</PackageProjectUrl>
-    <!-- the sources of this package, i.e. the port, not the original repository -->
-    <RepositoryUrl>https://github.com/DimQ1/Clipper2Sharp</RepositoryUrl>
+    <PackageId>Clipper2Sharp-Cancellable</PackageId>
+    <Title>Clipper2Sharp-Cancellable</Title>
+    <Description>Polygon Clipping and Offsetting library with CancellationToken support - a from scratch C# port of the Clipper2 C++ implementation. Fully managed C#, platform independent (Windows, Linux, macOS, WebAssembly), no P/Invoke, no native dependency, no unsafe code, no NuGet dependencies. All public APIs accept an optional CancellationToken for graceful cancellation of long-running operations.</Description>
+    <PackageTags>geometry;polygon;clipping;inflate;intersection;union;difference;offsetting;boolean-operations;cancellation;cancellationtoken;async</PackageTags>
+    <RepositoryUrl>https://github.com/cedemax/Clipper2-Cancellable</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
   </PropertyGroup>
