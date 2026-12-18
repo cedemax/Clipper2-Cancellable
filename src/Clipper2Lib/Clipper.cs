@@ -62,7 +62,7 @@ namespace Clipper2Lib
     public static PathsD Union(PathsD subject, FillRule fillRule,
       CancellationToken cancel = default)
     {
-      return BooleanOp(ClipType.Union, fillRule, subject, null, cancel);
+      return BooleanOp(ClipType.Union, fillRule, subject, (PathsD?)null, 2, cancel);
     }
 
     public static PathsD Union(PathsD subject, PathsD clip,
