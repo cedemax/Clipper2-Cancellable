@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 #if USINGZ
@@ -56,7 +57,7 @@ namespace Clipper2Lib
 
     public void Clear() { _size = 0; _hasLastPushed = false; }
 
-    public void Push(long y)
+    public void Push(long y, CancellationToken cancel = default)
     {
       if (_hasLastPushed && y == _lastPushed) return;
       _lastPushed = y;
@@ -96,10 +97,11 @@ namespace Clipper2Lib
       return top;
     }
 
-    public bool Pop(out long y)
+    public bool Pop(out long y, CancellationToken cancel = default)
     {
       y = 0;
       if (_size == 0) return false;
+      cancel.ThrowIfCancellationRequested();
       y = PopMax();
       while (_size > 0 && _items![0] == y) PopMax(); // pop duplicates
       // every copy of y has left the heap, so a later push of it must be kept
@@ -127,16 +129,20 @@ namespace Clipper2Lib
     /// Runs <paramref name="body"/> for every index in [0, count) either serially
     /// or on several threads (each thread writes to distinct indices only).
     /// </summary>
-    internal static void For(int count, Action<int> body)
+    internal static void For(int count, Action<int> body, CancellationToken cancel = default)
     {
       if (!ShouldParallelize(count))
       {
-        for (int i = 0; i < count; i++) body(i);
+        for (int i = 0; i < count; i++)
+        {
+          cancel.ThrowIfCancellationRequested();
+          body(i);
+        }
         return;
       }
       int threads = MaxThreads;
       int chunk = (count + threads - 1) / threads;
-      Parallel.For(0, threads, t =>
+      Parallel.For(0, threads, new ParallelOptions { CancellationToken = cancel }, t =>
       {
         int start = t * chunk;
         int end = Math.Min(start + chunk, count);
@@ -152,26 +158,30 @@ namespace Clipper2Lib
     /// with plain Adds; only the parallel case captures anything.
     /// </summary>
     internal static TList Map<TIn, TState, TOut, TList>(List<TIn> source, TState state,
-      Func<TIn, TState, TOut> map, TList result) where TList : List<TOut>
+      Func<TIn, TState, TOut> map, TList result, CancellationToken cancel = default) where TList : List<TOut>
     {
       int count = source.Count;
       if (!ShouldParallelize(count))
       {
-        for (int i = 0; i < count; i++) result.Add(map(source[i], state));
+        for (int i = 0; i < count; i++)
+        {
+          cancel.ThrowIfCancellationRequested();
+          result.Add(map(source[i], state));
+        }
         return result;
       }
-      MapParallel(source, state, map, result);
+      MapParallel(source, state, map, result, cancel);
       return result;
     }
 
     private static void MapParallel<TIn, TState, TOut>(List<TIn> source, TState state,
-      Func<TIn, TState, TOut> map, List<TOut> result)
+      Func<TIn, TState, TOut> map, List<TOut> result, CancellationToken cancel)
     {
       int count = source.Count;
       // nb: the list is sized before the workers start and never resized, so
       // each worker writes its own indices of the same backing array
       CollectionsMarshal.SetCount(result, count);
-      For(count, i => CollectionsMarshal.AsSpan(result)[i] = map(source[i], state));
+      For(count, i => CollectionsMarshal.AsSpan(result)[i] = map(source[i], state), cancel);
     }
 
     /// <summary>
@@ -179,19 +189,20 @@ namespace Clipper2Lib
     /// parallel. Used when the parallel unit is a slice of a single big path.
     /// </summary>
     internal static void ForRanges(int count, long totalSize, Func<int, (int start, int end)> range,
-      Action<int, int, int> body)
+      Action<int, int, int> body, CancellationToken cancel = default)
     {
       if (!ShouldParallelize(totalSize))
       {
         for (int i = 0; i < count; i++)
         {
+          cancel.ThrowIfCancellationRequested();
           (int s, int e) = range(i);
           body(i, s, e);
         }
         return;
       }
       int threads = Math.Min(MaxThreads, count);
-      Parallel.For(0, threads, t =>
+      Parallel.For(0, threads, new ParallelOptions { CancellationToken = cancel }, t =>
       {
         for (int i = t; i < count; i += threads)
         {
@@ -210,7 +221,8 @@ namespace Clipper2Lib
     /// interleaved coordinate buffer (x0,y0,x1,y1,...).
     /// </summary>
     internal static void MinMaxInterleaved(ReadOnlySpan<long> vals,
-      out long minEven, out long maxEven, out long minOdd, out long maxOdd)
+      out long minEven, out long maxEven, out long minOdd, out long maxOdd,
+      CancellationToken cancel = default)
     {
       int n = vals.Length;
       int i = 0;
@@ -224,6 +236,7 @@ namespace Clipper2Lib
         Vector<long> vmax = new Vector<long>(long.MinValue);
         for (; i + w * 2 <= n; i += w * 2)
         {
+          cancel.ThrowIfCancellationRequested();
           Vector<long> a = new Vector<long>(vals.Slice(i, w));
           Vector<long> b = new Vector<long>(vals.Slice(i + w, w));
           vmin = Vector.Min(vmin, Vector.Min(a, b));
@@ -258,7 +271,8 @@ namespace Clipper2Lib
     }
 
     internal static void MinMaxInterleaved(ReadOnlySpan<double> vals,
-      out double minEven, out double maxEven, out double minOdd, out double maxOdd)
+      out double minEven, out double maxEven, out double minOdd, out double maxOdd,
+      CancellationToken cancel = default)
     {
       int n = vals.Length;
       int i = 0;
@@ -272,6 +286,7 @@ namespace Clipper2Lib
         Vector<double> vmax = new Vector<double>(double.MinValue);
         for (; i + w * 2 <= n; i += w * 2)
         {
+          cancel.ThrowIfCancellationRequested();
           Vector<double> a = new Vector<double>(vals.Slice(i, w));
           Vector<double> b = new Vector<double>(vals.Slice(i + w, w));
           vmin = Vector.Min(vmin, Vector.Min(a, b));

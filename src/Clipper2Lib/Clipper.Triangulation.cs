@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -738,8 +739,9 @@ namespace Clipper2Lib
       return res;
     }
 
-    private void DoTriangulateLeft(Edge edge, Vertex2 pivot, long minY)
+    private void DoTriangulateLeft(Edge edge, Vertex2 pivot, long minY, CancellationToken cancel)
     {
+      cancel.ThrowIfCancellationRequested();
       // precondition - pivot must be one end of edge (Usually .vB)
       Vertex2? vAlt = null;
       Edge? eAlt = null;
@@ -788,11 +790,12 @@ namespace Clipper2Lib
 
       CreateTriangle(edge, eAlt!, eX);
       if (!EdgeCompleted(eX))
-        DoTriangulateLeft(eX, vAlt, minY);
+        DoTriangulateLeft(eX, vAlt, minY, cancel);
     }
 
-    private void DoTriangulateRight(Edge edge, Vertex2 pivot, long minY)
+    private void DoTriangulateRight(Edge edge, Vertex2 pivot, long minY, CancellationToken cancel)
     {
+      cancel.ThrowIfCancellationRequested();
       // precondition - pivot must be one end of edge (Usually .vB)
       Vertex2? vAlt = null;
       Edge? eAlt = null;
@@ -841,7 +844,7 @@ namespace Clipper2Lib
 
       CreateTriangle(edge, eX, eAlt!);
       if (!EdgeCompleted(eX))
-        DoTriangulateRight(eX, vAlt, minY);
+        DoTriangulateRight(eX, vAlt, minY, cancel);
     }
 
     private void AddEdgeToActives(Edge edge)
@@ -885,10 +888,12 @@ namespace Clipper2Lib
       return a.vL!.pt.X.CompareTo(b.vL!.pt.X);
     }
 
-    public TriangulateResult Execute(Paths64 paths, out Paths64 sol)
+    public TriangulateResult Execute(Paths64 paths, out Paths64 sol,
+      CancellationToken cancel = default)
     {
       sol = new Paths64();
-      if (!AddPaths(paths))
+      cancel.ThrowIfCancellationRequested();
+      if (!AddPaths(paths, cancel))
       {
         return TriangulateResult.noPolygons; // oops!
       }
@@ -932,12 +937,14 @@ namespace Clipper2Lib
       long currY = allVertices[0].pt.Y;
       foreach (Vertex2 v in allVertices)
       {
+        cancel.ThrowIfCancellationRequested();
         if (v.edges.Count == 0) continue;
         if (v.pt.Y != currY)
         {
           // JOIN AN INNER LOCMIN WITH A SUITABLE EDGE BELOW
           while (locMinStack.Count > 0)
           {
+            cancel.ThrowIfCancellationRequested();
             Vertex2 lm = locMinStack.Pop();
             Edge? e = CreateInnerLocMinLooseEdge(lm);
             if (e == null)
@@ -949,15 +956,15 @@ namespace Clipper2Lib
             if (IsHorizontal(e))
             {
               if (ReferenceEquals(e.vL, e.vB))
-                DoTriangulateLeft(e, e.vB!, currY);
+                DoTriangulateLeft(e, e.vB!, currY, cancel);
               else
-                DoTriangulateRight(e, e.vB!, currY);
+                DoTriangulateRight(e, e.vB!, currY, cancel);
             }
             else
             {
-              DoTriangulateLeft(e, e.vB!, currY);
+              DoTriangulateLeft(e, e.vB!, currY, cancel);
               if (!EdgeCompleted(e))
-                DoTriangulateRight(e, e.vB!, currY);
+                DoTriangulateRight(e, e.vB!, currY, cancel);
             }
 
             // and because adding locMin edges to Actives was delayed ..
@@ -967,16 +974,17 @@ namespace Clipper2Lib
 
           while (horzEdgeStack.Count > 0)
           {
+            cancel.ThrowIfCancellationRequested();
             Edge e = horzEdgeStack.Pop();
             if (EdgeCompleted(e)) continue;
             if (ReferenceEquals(e.vB, e.vL)) // #45
             {
               if (IsLeftEdge(e))
-                DoTriangulateLeft(e, e.vB!, currY);
+                DoTriangulateLeft(e, e.vB!, currY, cancel);
             }
             else
               if (IsRightEdge(e))
-                DoTriangulateRight(e, e.vB!, currY);
+                DoTriangulateRight(e, e.vB!, currY, cancel);
           }
           currY = v.pt.Y;
         }
@@ -1006,9 +1014,9 @@ namespace Clipper2Lib
             if (IsHorizontal(e))
               horzEdgeStack.Push(e);
             else if (IsLeftEdge(e))
-              DoTriangulateLeft(e, e.vB!, v.pt.Y);
+              DoTriangulateLeft(e, e.vB!, v.pt.Y, cancel);
             else
-              DoTriangulateRight(e, e.vB!, v.pt.Y);
+              DoTriangulateRight(e, e.vB!, v.pt.Y, cancel);
           }
         } // for v->edges loop
 
@@ -1018,9 +1026,10 @@ namespace Clipper2Lib
 
       while (horzEdgeStack.Count > 0)
       {
+        cancel.ThrowIfCancellationRequested();
         Edge e = horzEdgeStack.Pop();
         if (!EdgeCompleted(e) && ReferenceEquals(e.vB, e.vL))
-          DoTriangulateLeft(e, e.vB!, currY);
+          DoTriangulateLeft(e, e.vB!, currY, cancel);
       }
 
       if (useDelaunay)
@@ -1050,8 +1059,9 @@ namespace Clipper2Lib
       return TriangulateResult.success;
     }
 
-    private void AddPath(Path64 path)
+    private void AddPath(Path64 path, CancellationToken cancel)
     {
+      cancel.ThrowIfCancellationRequested();
       int len = path.Count, i0 = 0, iPrev, iNext;
       // find the first locMin for the current path
       if (!FindLocMinIdx(path, len, ref i0)) return;
@@ -1156,7 +1166,7 @@ namespace Clipper2Lib
       }
     }
 
-    private bool AddPaths(Paths64 paths)
+    private bool AddPaths(Paths64 paths, CancellationToken cancel)
     {
       long totalVertexCount = 0;
       foreach (Path64 path in paths) totalVertexCount += path.Count;
@@ -1171,7 +1181,10 @@ namespace Clipper2Lib
       pendingDelaunayStack.EnsureCapacity(n);
 
       foreach (Path64 path in paths)
-        AddPath(path);
+      {
+        cancel.ThrowIfCancellationRequested();
+        AddPath(path, cancel);
+      }
       return allVertices.Count > 2;
     }
   }

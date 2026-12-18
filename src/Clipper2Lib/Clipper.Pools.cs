@@ -14,6 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -76,7 +77,7 @@ namespace Clipper2Lib
     }
 
     /// <summary>Releases the objects for reuse (they are not given back to the GC).</summary>
-    public virtual void Clear()
+    public virtual void Clear(CancellationToken cancel = default)
     {
       _size = 0;
     }
@@ -166,13 +167,14 @@ namespace Clipper2Lib
       return or;
     }
 
-    public override void Clear()
+    public override void Clear(CancellationToken cancel = default)
     {
       // keep the objects for reuse but release their references so that
       // large object graphs (paths, edges) are not kept alive between operations
       OutRec?[]? items = _items;
       for (int i = 0; items != null && i < _size; i++)
       {
+        cancel.ThrowIfCancellationRequested();
         OutRec? or = items[i];
         if (or == null) break;
         or.owner = null;

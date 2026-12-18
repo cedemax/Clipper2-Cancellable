@@ -14,6 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -1064,10 +1065,10 @@ namespace Clipper2Lib
 
     // GetBounds -----------------------------------------------------------------
 
-    public static Rect64 GetBounds(Path64 path) =>
-      GetBounds((ReadOnlySpan<Point64>) CollectionsMarshal.AsSpan(path));
+    public static Rect64 GetBounds(Path64 path, CancellationToken cancel = default) =>
+      GetBounds((ReadOnlySpan<Point64>) CollectionsMarshal.AsSpan(path), cancel);
 
-    internal static Rect64 GetBounds(ReadOnlySpan<Point64> path)
+    internal static Rect64 GetBounds(ReadOnlySpan<Point64> path, CancellationToken cancel = default)
     {
 #if USINGZ
       long xmin = long.MaxValue, ymin = long.MaxValue;
@@ -1087,12 +1088,12 @@ namespace Clipper2Lib
         return new Rect64(long.MaxValue, long.MaxValue, long.MinValue, long.MinValue);
       ReadOnlySpan<long> vals = MemoryMarshal.Cast<Point64, long>(path);
       BulkOps.MinMaxInterleaved(vals,
-        out long xmin, out long xmax, out long ymin, out long ymax);
+        out long xmin, out long xmax, out long ymin, out long ymax, cancel);
       return new Rect64(xmin, ymin, xmax, ymax);
 #endif
     }
 
-    public static Rect64 GetBounds(Paths64 paths)
+    public static Rect64 GetBounds(Paths64 paths, CancellationToken cancel = default)
     {
       // each path is reduced independently and the partial bounds are then
       // combined in the original order, so the result is deterministic
@@ -1109,12 +1110,13 @@ namespace Clipper2Lib
         // exactly the way its invalid rectangle did in the combining loop)
         for (int i = 0; i < count; i++)
         {
+          cancel.ThrowIfCancellationRequested();
           Path64 path = paths[i];
           if (path.Count == 0) continue;
           ReadOnlySpan<long> vals = MemoryMarshal.Cast<Point64, long>(
             CollectionsMarshal.AsSpan(path));
           BulkOps.MinMaxInterleaved(vals,
-            out long x1, out long x2, out long y1, out long y2);
+            out long x1, out long x2, out long y1, out long y2, cancel);
           if (x1 < xmin) xmin = x1;
           if (x2 > xmax) xmax = x2;
           if (y1 < ymin) ymin = y1;
@@ -1124,7 +1126,7 @@ namespace Clipper2Lib
       }
 
       Rect64[] partial = new Rect64[count];
-      BulkOps.For(count, i => partial[i] = GetBounds(paths[i]));
+      BulkOps.For(count, i => partial[i] = GetBounds(paths[i], cancel), cancel);
       for (int i = 0; i < count; i++)
       {
         if (partial[i].left < xmin) xmin = partial[i].left;

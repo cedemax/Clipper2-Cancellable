@@ -13,6 +13,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 #if USINGZ
 namespace Clipper2ZLib
@@ -586,10 +587,11 @@ namespace Clipper2Lib
       return result > 0;
     }
 
-    protected virtual void ExecuteInternal(Path64 path)
+    protected virtual void ExecuteInternal(Path64 path, CancellationToken cancel = default)
     {
       if (path.Count < 1)
         return;
+      cancel.ThrowIfCancellationRequested();
       ReadOnlySpan<Point64> pts = CollectionsMarshal.AsSpan(path);
 
       int highI = path.Count - 1;
@@ -615,6 +617,7 @@ namespace Clipper2Lib
       int ii = 0;
       while (ii <= highI)
       {
+        cancel.ThrowIfCancellationRequested();
         prev = loc;
         Location crossingPrev = crossingLoc;
 
@@ -1015,7 +1018,7 @@ namespace Clipper2Lib
       return TakeScratchPath(result);
     }
 
-    public Paths64 Execute(Paths64 paths)
+    public Paths64 Execute(Paths64 paths, CancellationToken cancel = default)
     {
       if (rect_.IsEmpty()) return new Paths64();
 
@@ -1024,19 +1027,20 @@ namespace Clipper2Lib
       long total = 0;
       foreach (Path64 p in paths) total += p.Count;
       if (!BulkOps.ShouldParallelize(total) || paths.Count < 4)
-        return ExecuteSerial(paths);
+        return ExecuteSerial(paths, cancel);
 
       int threads = Math.Min(BulkOps.MaxThreads, paths.Count);
       int chunk = (paths.Count + threads - 1) / threads;
       Paths64[] parts = new Paths64[threads];
-      System.Threading.Tasks.Parallel.For(0, threads, t =>
+      System.Threading.Tasks.Parallel.For(0, threads,
+        new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, t =>
       {
         int start = t * chunk;
         int end = Math.Min(start + chunk, paths.Count);
         if (start >= end) { parts[t] = new Paths64(); return; }
         Paths64 slice = new Paths64(end - start);
         for (int i = start; i < end; i++) slice.Add(paths[i]);
-        parts[t] = new RectClip64(rect_).ExecuteSerial(slice);
+        parts[t] = new RectClip64(rect_).ExecuteSerial(slice, cancel);
       });
 
       Paths64 result = new Paths64();
@@ -1044,14 +1048,14 @@ namespace Clipper2Lib
       return result;
     }
 
-    internal Paths64 ExecuteSerial(Paths64 paths)
+    internal Paths64 ExecuteSerial(Paths64 paths, CancellationToken cancel = default)
     {
       Paths64 result = new Paths64();
       if (rect_.IsEmpty()) return result;
       RentWork();
       try
       {
-        ExecuteSerialCore(paths, result);
+        ExecuteSerialCore(paths, result, cancel);
       }
       finally
       {
@@ -1060,10 +1064,11 @@ namespace Clipper2Lib
       return result;
     }
 
-    private void ExecuteSerialCore(Paths64 paths, Paths64 result)
+    private void ExecuteSerialCore(Paths64 paths, Paths64 result, CancellationToken cancel)
     {
       foreach (Path64 path in paths)
       {
+        cancel.ThrowIfCancellationRequested();
         if (path.Count < 3) continue;
         path_bounds_ = InternalClipper.GetBounds(path);
         if (!rect_.Intersects(path_bounds_))
@@ -1075,7 +1080,7 @@ namespace Clipper2Lib
           continue;
         }
 
-        ExecuteInternal(path);
+        ExecuteInternal(path, cancel);
         CheckEdges();
         for (int i = 0; i < 4; ++i)
           TidyEdges(i, edges_[i * 2], edges_[i * 2 + 1]);
@@ -1105,9 +1110,10 @@ namespace Clipper2Lib
   {
     public RectClipLines64(Rect64 rect) : base(rect) { }
 
-    private void ExecuteInternalLines(Path64 path)
+    private void ExecuteInternalLines(Path64 path, CancellationToken cancel = default)
     {
       if (rect_.IsEmpty() || path.Count < 2) return;
+      cancel.ThrowIfCancellationRequested();
       ReadOnlySpan<Point64> pts = CollectionsMarshal.AsSpan(path);
 
       results_.Clear();
@@ -1189,26 +1195,27 @@ namespace Clipper2Lib
       return TakeScratchPath(result);
     }
 
-    public new Paths64 Execute(Paths64 paths)
+    public new Paths64 Execute(Paths64 paths, CancellationToken cancel = default)
     {
       if (rect_.IsEmpty()) return new Paths64();
 
       long total = 0;
       foreach (Path64 p in paths) total += p.Count;
       if (!BulkOps.ShouldParallelize(total) || paths.Count < 4)
-        return ExecuteSerialLines(paths);
+        return ExecuteSerialLines(paths, cancel);
 
       int threads = Math.Min(BulkOps.MaxThreads, paths.Count);
       int chunk = (paths.Count + threads - 1) / threads;
       Paths64[] parts = new Paths64[threads];
-      System.Threading.Tasks.Parallel.For(0, threads, t =>
+      System.Threading.Tasks.Parallel.For(0, threads,
+        new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, t =>
       {
         int start = t * chunk;
         int end = Math.Min(start + chunk, paths.Count);
         if (start >= end) { parts[t] = new Paths64(); return; }
         Paths64 slice = new Paths64(end - start);
         for (int i = start; i < end; i++) slice.Add(paths[i]);
-        parts[t] = new RectClipLines64(rect_).ExecuteSerialLines(slice);
+        parts[t] = new RectClipLines64(rect_).ExecuteSerialLines(slice, cancel);
       });
 
       Paths64 result = new Paths64();
@@ -1216,14 +1223,14 @@ namespace Clipper2Lib
       return result;
     }
 
-    internal Paths64 ExecuteSerialLines(Paths64 paths)
+    internal Paths64 ExecuteSerialLines(Paths64 paths, CancellationToken cancel = default)
     {
       Paths64 result = new Paths64();
       if (rect_.IsEmpty()) return result;
       RentWork();
       try
       {
-        ExecuteSerialLinesCore(paths, result);
+        ExecuteSerialLinesCore(paths, result, cancel);
       }
       finally
       {
@@ -1232,14 +1239,15 @@ namespace Clipper2Lib
       return result;
     }
 
-    private void ExecuteSerialLinesCore(Paths64 paths, Paths64 result)
+    private void ExecuteSerialLinesCore(Paths64 paths, Paths64 result, CancellationToken cancel)
     {
       foreach (Path64 path in paths)
       {
+        cancel.ThrowIfCancellationRequested();
         Rect64 pathrec = InternalClipper.GetBounds(path);
         if (!rect_.Intersects(pathrec)) continue;
 
-        ExecuteInternalLines(path);
+        ExecuteInternalLines(path, cancel);
 
         for (int i = 0; i < results_.Count; i++)
         {
